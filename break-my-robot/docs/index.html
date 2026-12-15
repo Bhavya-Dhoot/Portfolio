@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Break My Robot · QNX 8.0 safety controller</title>
+<meta name="description" content="Attack a QNX 8.0 robot-arm safety controller from your browser. Flood its CPU, kill its AI planner. The 1 kHz safety loop has to hold its deadline.">
+<style>
+  :root{
+    --bg:#0d1014; --panel:#151a21; --line:#252d38; --text:#e6ebf1; --mute:#8b97a7;
+    --ok:#3ccf91; --warn:#f5b84b; --bad:#ff5d5d; --accent:#5fb3ff;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+  a{color:var(--accent)}
+  .wrap{max-width:1180px;margin:0 auto;padding:20px 18px 40px}
+  header{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:12px;margin-bottom:16px}
+  h1{margin:0;font-size:30px;letter-spacing:.5px;font-weight:800}
+  h1 span{color:var(--bad)}
+  .sub{color:var(--mute);margin-top:4px;max-width:640px}
+  .badge{font:600 12px var(--mono);padding:5px 10px;border-radius:999px;border:1px solid var(--line);white-space:nowrap}
+  .badge.live{color:var(--ok);border-color:#235a43;background:#10251c}
+  .badge.replay{color:var(--warn);border-color:#5a4520;background:#261d0c}
+  .badge.off{color:var(--bad);border-color:#5a2323;background:#260e0e}
+  .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:currentColor;margin-right:6px;vertical-align:1px}
+  .live .dot{animation:pulse 1.2s infinite}
+  @keyframes pulse{50%{opacity:.25}}
+
+  .attack{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:0 0 16px}
+  .attack button{all:unset;cursor:pointer;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 14px;transition:.15s}
+  .attack button:hover{border-color:var(--bad);transform:translateY(-1px)}
+  .attack button:disabled{cursor:not-allowed;opacity:.45;transform:none;border-color:var(--line)}
+  .attack b{display:block;font-size:16px}
+  .attack small{color:var(--mute);font-size:12.5px}
+  .attack .ic{font-size:20px;float:right}
+
+  .arms{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px;position:relative;overflow:hidden}
+  .card h2{margin:0;font-size:15px;letter-spacing:.3px}
+  .card h2 small{display:block;color:var(--mute);font:12px var(--mono);margin-top:2px}
+  .mode{position:absolute;top:14px;right:14px;font:700 12px var(--mono);padding:4px 9px;border-radius:6px;background:#10251c;color:var(--ok)}
+  .mode.HOLD{background:#261d0c;color:var(--warn)}
+  .mode.SAFE_STOP{background:#0f1f33;color:var(--accent)}
+  .mode.STARVED,.mode.DOWN{background:#2a0f0f;color:var(--bad)}
+  svg.arm{width:100%;height:230px;display:block;margin:6px 0 2px}
+  .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+  .stat{background:#0f1318;border:1px solid var(--line);border-radius:10px;padding:8px 10px}
+  .stat .v{font:700 22px var(--mono)}
+  .stat .k{color:var(--mute);font-size:11.5px}
+  .stat.big .v{font-size:30px}
+  .v.ok{color:var(--ok)} .v.bad{color:var(--bad)} .v.warn{color:var(--warn)}
+  canvas.spark{width:100%;height:64px;display:block;margin-top:10px;background:#0f1318;border:1px solid var(--line);border-radius:10px}
+  .sparkk{display:flex;justify-content:space-between;color:var(--mute);font:11px var(--mono);margin-top:4px}
+  .overlay{position:absolute;inset:64px 14px auto 14px;height:212px;display:none;align-items:center;justify-content:center;text-align:center;
+           background:repeating-linear-gradient(-45deg,rgba(255,93,93,.10) 0 14px,rgba(255,93,93,.03) 14px 28px);border:1px dashed var(--bad);border-radius:10px;color:#ffd6d6;font-weight:600;padding:16px}
+  .overlay.on{display:flex}
+  .overlay .t{font:800 34px var(--mono);color:var(--bad);display:block}
+
+  .row{display:grid;grid-template-columns:1fr 1.4fr;gap:14px;margin-top:14px}
+  .kv{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;font:13px var(--mono);margin-top:8px}
+  .kv span:nth-child(odd){color:var(--mute)}
+  ul.log{list-style:none;margin:8px 0 0;padding:0;max-height:250px;overflow:auto;font:12.5px var(--mono)}
+  ul.log li{padding:5px 0;border-bottom:1px solid var(--line);display:flex;gap:10px}
+  ul.log time{color:var(--mute);flex:none}
+  ul.log .restart{color:var(--ok)} ul.log .chaos{color:var(--bad)} ul.log .info{color:var(--mute)}
+  .how{margin-top:14px;color:var(--mute);font-size:13.5px}
+  .how code{font:12.5px var(--mono);color:var(--text);background:#0f1318;padding:1px 5px;border-radius:4px}
+  .how ol{padding-left:20px;margin:8px 0}
+  .bar{height:4px;background:var(--line);border-radius:4px;margin:10px 0 0;overflow:hidden;display:none}
+  .bar i{display:block;height:100%;background:var(--warn);width:0}
+  #toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%) translateY(80px);background:#1d2530;border:1px solid var(--line);padding:10px 16px;border-radius:10px;font-size:14px;transition:.25s;max-width:90vw}
+  #toast.on{transform:translateX(-50%)}
+  .flood{position:fixed;inset:0;pointer-events:none;box-shadow:inset 0 0 0 0 rgba(255,93,93,0);transition:.3s}
+  .flood.on{box-shadow:inset 0 0 90px 10px rgba(255,93,93,.25)}
+  footer{color:var(--mute);font-size:12.5px;margin-top:20px;border-top:1px solid var(--line);padding-top:12px}
+  @media (max-width:860px){.arms,.row{grid-template-columns:1fr}.attack{grid-template-columns:1fr 1fr}.stats{grid-template-columns:1fr 1fr}}
+</style>
+</head>
+<body>
+<div class="flood" id="floodfx"></div>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>BREAK MY <span>ROBOT</span></h1>
+      <div class="sub">A robot arm controller on <b>QNX 8.0</b>. Its untrusted AI planner and its CPU are yours to attack.
+        The 1 kHz safety loop must never miss a 1 ms deadline. Its twin runs the same code at default priority.</div>
+    </div>
+    <span class="badge off" id="badge"><span class="dot"></span>connecting…</span>
+  </header>
+
+  <div class="attack">
+    <button data-a="flood"><span class="ic">🔥</span><b>Flood the CPU</b><small>Every core, FIFO 30, 5 s</small></button>
+    <button data-a="kill"><span class="ic">💀</span><b>Kill the AI planner</b><small>SIGKILL. Supervisor restarts it</small></button>
+    <button data-a="freeze"><span class="ic">🧊</span><b>Freeze the planner</b><small>SIGSTOP 3 s. Heartbeat dies</small></button>
+    <button data-a="poison"><span class="ic">☣️</span><b>Poison the planner</b><small>Out-of-range targets, 2 s</small></button>
+  </div>
+
+  <div class="arms">
+    <div class="card" id="c-safety">
+      <h2>QNX SAFETY LOOP<small>control safety · SCHED_FIFO 60 · 1 kHz</small></h2>
+      <span class="mode" data-f="mode">…</span>
+      <svg class="arm" viewBox="0 0 400 230" data-f="svg"></svg>
+      <div class="overlay" data-f="ov"></div>
+      <div class="stats">
+        <div class="stat big"><div class="v ok" data-f="missed">0</div><div class="k">missed deadlines</div></div>
+        <div class="stat"><div class="v" data-f="worst">-</div><div class="k">worst latency</div></div>
+        <div class="stat"><div class="v" data-f="coast">-</div><div class="k">unsupervised motion</div></div>
+        <div class="stat"><div class="v" data-f="gate">-</div><div class="k">gate rejects / stops</div></div>
+      </div>
+      <canvas class="spark" data-f="spark"></canvas>
+      <div class="sparkk"><span>tick latency, last 10 s (scale 0–1 ms)</span><span data-f="ticks"></span></div>
+    </div>
+    <div class="card" id="c-twin">
+      <h2>TWIN<small>control twin · same binary · default priority 10</small></h2>
+      <span class="mode" data-f="mode">…</span>
+      <svg class="arm" viewBox="0 0 400 230" data-f="svg"></svg>
+      <div class="overlay" data-f="ov"></div>
+      <div class="stats">
+        <div class="stat big"><div class="v ok" data-f="missed">0</div><div class="k">missed deadlines</div></div>
+        <div class="stat"><div class="v" data-f="worst">-</div><div class="k">worst latency</div></div>
+        <div class="stat"><div class="v" data-f="coast">-</div><div class="k">unsupervised motion</div></div>
+        <div class="stat"><div class="v" data-f="gate">-</div><div class="k">gate rejects / stops</div></div>
+      </div>
+      <canvas class="spark" data-f="spark"></canvas>
+      <div class="sparkk"><span>tick latency, last 10 s (scale 0–1 ms)</span><span data-f="ticks"></span></div>
+    </div>
+  </div>
+
+  <div class="bar" id="bar"><i></i></div>
+
+  <div class="row">
+    <div class="card">
+      <h2>AI PLANNER<small>planner · untrusted · default priority</small></h2>
+      <span class="mode" id="pmode">…</span>
+      <div class="kv">
+        <span>pid</span><span id="ppid">-</span>
+        <span>restarts</span><span id="prest">-</span>
+        <span>plan id</span><span id="pid2">-</span>
+        <span>heartbeat age</span><span id="phb">-</span>
+        <span>target (rad)</span><span id="ptgt">-</span>
+        <span>attacks so far</span><span id="patk">-</span>
+        <span>platform</span><span id="pplat">-</span>
+      </div>
+    </div>
+    <div class="card">
+      <h2>SUPERVISOR LOG<small>supervisor · SCHED_FIFO 50 · posix_spawn + waitpid</small></h2>
+      <ul class="log" id="log"></ul>
+    </div>
+  </div>
+
+  <div class="how">
+    <b style="color:var(--text)">What you're attacking</b>
+    <ol>
+      <li><code>control safety</code> and <code>control twin</code> are the <i>same</i> 1 kHz loop: a QNX timer fires a pulse every 1 ms and <code>MsgReceivePulse()</code> wakes the loop, which times itself with <code>ClockCycles()</code>. Only their priority differs.</li>
+      <li>Every tick, a deterministic gate checks the AI planner's setpoint from shared memory. A stale heartbeat (&gt;100 ms) means <b>SAFE_STOP</b>. A target out of joint limits means <b>HOLD</b>. The AI never touches the motors directly.</li>
+      <li><b>Flood</b> starts one busy thread per CPU at FIFO 30. That's above the twin and planner, below the safety loop. A starved loop can't command the motors, so the arm <i>coasts</i> on its last velocity. That's the red number.</li>
+      <li>The <code>supervisor</code> restarts anything that dies. Commands reach it over QNX message passing (<code>name_attach</code> / <code>MsgSend</code>).</li>
+    </ol>
+    Honest limits: simulated arm, QEMU virtual CPU. The numbers show <i>relative</i> behaviour on this demo. They aren't a benchmark of QNX.
+  </div>
+
+  <footer>Break My Robot, QNX Global Hackathon 2026 · Robotics &amp; Medical · MIT licensed ·
+    <a href="https://github.com/" id="repo">source</a> · <span id="mode-note"></span></footer>
+</div>
+<div id="toast"></div>
+
+<script>
+(() => {
+  const qs = new URLSearchParams(location.search);
+  const API = qs.get("api") || "";            // e.g. ?api=https://xyz.trycloudflare.com
+  const FORCE_REPLAY = qs.has("replay");
+  const J = [[-2.6,2.6],[-2.2,2.2],[-2.0,2.0]];
+  const L = [78, 64, 36];
+  let mode = "connecting", replay = null, rIdx = 0, rStart = 0, fails = 0;
+  const hist = {safety: [], twin: []};
+  const disp = {safety: null, twin: null};
+  const want = {safety: null, twin: null};
+  const tgts = {safety: null, twin: null};
+
+  const $ = s => document.querySelector(s);
+  const card = r => $("#c-" + r);
+  const f = (r, k) => card(r).querySelector(`[data-f="${k}"]`);
+  const fmtUs = us => us == null ? "-" : us >= 1e6 ? (us/1e6).toFixed(2)+" s" : us >= 1000 ? (us/1000).toFixed(1)+" ms" : us.toFixed(0)+" µs";
+  const fmtMs = ms => ms >= 1000 ? (ms/1000).toFixed(2)+" s" : ms.toFixed(0)+" ms";
+
+  function toast(msg){ const t=$("#toast"); t.textContent=msg; t.classList.add("on"); clearTimeout(t._h); t._h=setTimeout(()=>t.classList.remove("on"),2600); }
+
+  // ---------- arm drawing ----------
+  function fk(q){
+    const bx=200, by=212; let a=0, x=bx, y=by; const pts=[[x,y]];
+    for (let i=0;i<3;i++){ a+=q[i]; x+=L[i]*Math.sin(a); y-=L[i]*Math.cos(a); pts.push([x,y]); }
+    return pts;
+  }
+  function drawArm(r, q, tq, color, dim){
+    const svg=f(r,"svg"); if(!q){ svg.innerHTML=""; return; }
+    const p=fk(q), t=tq?fk(tq):null;
+    const path=pts=>pts.map((p,i)=>(i?"L":"M")+p[0].toFixed(1)+" "+p[1].toFixed(1)).join(" ");
+    svg.innerHTML = `
+      <rect x="40" y="196" width="46" height="18" rx="3" fill="#1d2530" stroke="#2c3644"/><text x="63" y="209" fill="#5b6778" font-size="10" text-anchor="middle" font-family="monospace">BIN A</text>
+      <rect x="314" y="196" width="46" height="18" rx="3" fill="#1d2530" stroke="#2c3644"/><text x="337" y="209" fill="#5b6778" font-size="10" text-anchor="middle" font-family="monospace">BIN B</text>
+      <line x1="10" y1="214" x2="390" y2="214" stroke="#2c3644" stroke-width="2"/>
+      ${t?`<path d="${path(t)}" fill="none" stroke="#5b6778" stroke-width="2" stroke-dasharray="4 5"/>`:""}
+      <rect x="182" y="206" width="36" height="10" rx="2" fill="#2c3644"/>
+      <path d="${path(p)}" fill="none" stroke="${color}" stroke-width="11" stroke-linecap="round" stroke-linejoin="round" opacity="${dim?0.55:1}"/>
+      ${p.slice(0,3).map(c=>`<circle cx="${c[0]}" cy="${c[1]}" r="6.5" fill="#0d1014" stroke="${color}" stroke-width="3"/>`).join("")}
+      <circle cx="${p[3][0]}" cy="${p[3][1]}" r="4" fill="${color}"/>`;
+  }
+
+  function spark(r){
+    const c=f(r,"spark"), d=window.devicePixelRatio||1, w=c.clientWidth, h=c.clientHeight;
+    if (c.width!==w*d){ c.width=w*d; c.height=h*d; }
+    const g=c.getContext("2d"); g.setTransform(d,0,0,d,0,0); g.clearRect(0,0,w,h);
+    const a=hist[r], n=100, bw=w/n;
+    for (let i=0;i<a.length;i++){
+      const v=a[i]; const x=w-(a.length-i)*bw;
+      if (v<0){ g.fillStyle="rgba(255,93,93,.85)"; g.fillRect(x,0,bw-1,h); continue; }
+      const hh=Math.max(1,Math.min(1,v/1000)*(h-4));
+      g.fillStyle = v>1000?"#ff5d5d": v>500?"#f5b84b":"#3ccf91";
+      g.fillRect(x,h-hh,bw-1,hh);
+    }
+  }
+
+  // ---------- render one state snapshot ----------
+  let lastEvents = "", lastPlat = "";
+  function render(S){
+    const now = S.server_t;
+    for (const r of ["safety","twin"]){
+      const s = S[r], m=f(r,"mode"), ov=f(r,"ov");
+      if (!s){ m.textContent="DOWN"; m.className="mode DOWN"; continue; }
+      const age = now - s.t;
+      const starved = age > 0.35;
+      m.textContent = starved ? "STARVED" : s.mode;
+      m.className = "mode " + (starved ? "STARVED" : s.mode);
+      const mv=f(r,"missed"); mv.textContent=s.missed.toLocaleString(); mv.className="v "+(s.missed?"bad":"ok");
+      const wv=f(r,"worst"); wv.textContent=fmtUs(s.worst_us); wv.className="v "+(s.worst_us>1000?"bad":s.worst_us>500?"warn":"ok");
+      const cv=f(r,"coast"); cv.textContent=starved?fmtMs(age*1000)+"+":fmtMs(s.coast_ms); cv.className="v "+(s.coast_ms>0||starved?"bad":"ok");
+      f(r,"gate").textContent = s.rejections+" / "+s.safe_stops;
+      f(r,"ticks").textContent = s.ticks.toLocaleString()+" ticks";
+      if (s.period_us){ const hz = 1e6/s.period_us, lab = hz>=1000? (hz/1000)+" kHz" : hz+" Hz";
+        card(r).querySelector("h2 small").textContent = r==="safety" ? `control safety · SCHED_FIFO ${s.prio} · ${lab}` : `control twin · same binary · default priority ${s.prio} · ${lab}`; }
+      if (starved){
+        ov.classList.add("on");
+        ov.innerHTML = `<div><span class="t">${age.toFixed(1)} s</span>control loop hasn't run. The CPU is taken.<br>Motors are coasting on their last command, unsupervised${s.limit_hits?`<br>joint-limit crashes so far: ${s.limit_hits}`:""}.</div>`;
+      } else ov.classList.remove("on");
+      hist[r].push(starved ? -1 : s.window_us); if (hist[r].length>100) hist[r].shift();
+      want[r] = s.pos; tgts[r] = starved ? null : s.target;
+      if (!disp[r]) disp[r] = s.pos.slice();
+      spark(r);
+    }
+    const p=S.planner, sv=S.supervisor;
+    const pm=$("#pmode");
+    if (p){ const stale = now-p.t>0.5; pm.textContent= stale?"SILENT":p.mode; pm.className="mode "+(stale?"STARVED":p.mode==="HALLUCINATING"?"HOLD":"RUN");
+      $("#ppid").textContent=p.pid; $("#pid2").textContent=p.plan_id.toLocaleString(); $("#ptgt").textContent=p.target.map(v=>v.toFixed(2)).join(", "); }
+    else { pm.textContent="DOWN"; pm.className="mode DOWN"; }
+    $("#phb").textContent = S.safety ? (S.safety.hb_age_ms>=99999?"none":S.safety.hb_age_ms.toFixed(0)+" ms") : "-";
+    $("#patk").textContent = S.attacks ?? "-";
+    $("#pplat").textContent = S.platform || "-";
+    if (sv){
+      $("#prest").textContent = sv.children.planner.restarts;
+      $("#floodfx").classList.toggle("on", sv.flood_left_s>0);
+      const key = JSON.stringify(sv.events.slice(0,1));
+      if (key!==lastEvents){ lastEvents=key;
+        const ul=$("#log"); ul.innerHTML="";
+        for (const e of sv.events){ const li=document.createElement("li");
+          const t=document.createElement("time"); t.textContent=new Date(e.t*1000).toLocaleTimeString();
+          const s=document.createElement("span"); s.className=e.kind; s.textContent=e.text;
+          li.append(t,s); ul.append(li); }
+      }
+    }
+  }
+
+  function animate(){
+    for (const r of ["safety","twin"]){
+      if (want[r] && disp[r]){
+        for (let j=0;j<3;j++) disp[r][j] += (want[r][j]-disp[r][j])*0.3;
+        const starved = card(r).querySelector(".mode").textContent==="STARVED";
+        drawArm(r, disp[r], tgts[r], r==="safety"?"#3ccf91":(starved?"#ff5d5d":"#5fb3ff"), starved);
+      }
+    }
+    requestAnimationFrame(animate);
+  }
+
+  // ---------- live ----------
+  async function poll(){
+    if (mode==="replay") return;
+    try{
+      const r = await fetch(API+"/api/state",{cache:"no-store"});
+      if(!r.ok) throw 0;
+      const S = await r.json(); fails=0;
+      if (mode!=="live"){ mode="live"; setBadge(); }
+      if (S.platform!==lastPlat){ lastPlat=S.platform||""; setBadge(); }
+      render(S);
+    }catch(e){
+      if (++fails>=3 && mode!=="replay") return startReplay();
+    }
+    setTimeout(poll,100);
+  }
+
+  async function attack(a, btn){
+    if (mode!=="live"){ toast("This is a recording. The live robot is offline right now."); return; }
+    btn.disabled=true; setTimeout(()=>btn.disabled=false,1500);
+    try{
+      const r = await fetch(API+"/api/chaos",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:a})});
+      const j = await r.json();
+      toast(j.ok ? "💥 "+j.result : (j.error||j.result||"refused"));
+    }catch(e){ toast("couldn't reach the robot"); }
+  }
+  document.querySelectorAll(".attack button").forEach(b=>b.onclick=()=>attack(b.dataset.a,b));
+
+  // ---------- replay ----------
+  async function startReplay(){
+    mode="replay"; setBadge();
+    try{
+      const r = await fetch("replay.json",{cache:"no-store"}); replay = await r.json();
+    }catch(e){ mode="offline"; setBadge(); return; }
+    setBadge();
+    $("#bar").style.display="block";
+    rIdx=0; rStart=performance.now(); stepReplay();
+  }
+  function stepReplay(){
+    const fr = replay.frames; if(!fr.length) return;
+    const el = performance.now()-rStart, t0 = fr[0].t;
+    while (rIdx<fr.length-1 && (fr[rIdx+1].t-t0)*1000 <= el) rIdx++;
+    render(fr[rIdx].s);
+    $("#bar i").style.width = (100*rIdx/(fr.length-1)).toFixed(1)+"%";
+    if (rIdx>=fr.length-1){ rIdx=0; rStart=performance.now(); hist.safety=[]; hist.twin=[]; }
+    setTimeout(stepReplay,100);
+  }
+
+  function setBadge(){
+    const b=$("#badge");
+    if (mode==="live"){ b.className="badge live"; b.innerHTML='<span class="dot"></span>LIVE on '+(/^qnx/i.test(lastPlat)?"QNX":"dev host")+': attack it'; $("#mode-note").textContent="live"; }
+    else if (mode==="replay"){ b.className="badge replay"; b.innerHTML='<span class="dot"></span>REPLAY: live demo offline';
+      $("#mode-note").textContent = replay ? `recording from ${replay.platform}, ${replay.recorded_at}` : "replay";
+      document.querySelectorAll(".attack button").forEach(x=>x.title="Recording: the live robot is offline"); }
+    else { b.className="badge off"; b.innerHTML='<span class="dot"></span>offline'; }
+  }
+
+  requestAnimationFrame(animate);
+  if (FORCE_REPLAY) startReplay(); else poll();
+})();
+</script>
+</body>
+</html>
