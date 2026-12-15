@@ -52,4 +52,4 @@ Determinism is a property of the whole system: priorities, pulses, IPC direction
 - The arm is simulated on QEMU, so the numbers are relative demo behaviour, not a QNX benchmark.
 - Stats start after a 1 s warm-up.
 
-**Links:** repo · live replay (GitHub Pages) · current live tunnel URL (posted in the repo README when online) · video
+**Links:** repo (https://github.com/Bhavya-Dhoot/break-my-robot) · replay (https://bhavya-dhoot.github.io/break-my-robot/) · live replay (GitHub Pages) · current live tunnel URL (posted in the repo README when online) · video
